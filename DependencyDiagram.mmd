@@ -1,0 +1,97 @@
+%%{ init: { 'theme': 'base', 'themeVariables': { 'primaryColor': '#1a1a2e', 'primaryTextColor': '#e0e0e0', 'lineColor': '#4fc3f7', 'secondaryColor': '#16213e', 'tertiaryColor': '#0f3460' } } }%%
+
+graph TD
+
+    %% ─────────────────────────────────────────────
+    %% PUBLIC API LAYER (what consumers call)
+    %% ─────────────────────────────────────────────
+
+    subgraph PUBLIC_API ["Public API Layer"]
+        CPListItem["<b>CPListItem+CarPlayImage</b><br/><i>cpImage_setImage(with:placeholder:)</i><br/><i>cpImage_cancelImageLoad()</i>"]
+        Prefetcher["<b>ImagePrefetcher</b><br/><i>prefetch(_ urls:)</i><br/><i>stop()</i>"]
+    end
+
+    %% ─────────────────────────────────────────────
+    %% ORCHESTRATION LAYER
+    %% ─────────────────────────────────────────────
+
+    subgraph ORCHESTRATION ["Orchestration Layer"]
+        Manager["<b>CarPlayImageManager</b><br/><i>.shared</i><br/><i>retrieveImage(with:completion:)</i><br/>Memory → Disk → Network"]
+    end
+
+    %% ─────────────────────────────────────────────
+    %% CORE SERVICES
+    %% ─────────────────────────────────────────────
+
+    subgraph CACHE_LAYER ["Cache Layer"]
+        ImageCache["<b>ImageCache</b><br/><i>.default</i><br/><i>store / retrieve / clear</i><br/>Lifecycle + Notifications"]
+        MemoryCache["<b>MemoryCache</b><br/>NSCache + NSLock<br/>Auto-expiry timer<br/>Cost-based eviction"]
+        DiskCache["<b>DiskCache</b><br/>FileManager + ioQueue<br/>SHA-256 file names<br/>LRU size eviction"]
+    end
+
+    subgraph NETWORK_LAYER ["Network Layer"]
+        Downloader["<b>ImageDownloader</b><br/><i>.default</i><br/>URLSession (ephemeral)<br/>Request coalescing"]
+        SessionDelegate["<b>DownloaderSessionDelegate</b><br/><i>URLSessionDataDelegate</i><br/>Data accumulation"]
+        ActiveDownload["<b>ActiveDownload</b><br/>Coalesces duplicate URLs<br/>Token-based cancellation"]
+        DownloadTask["<b>ImageDownloadTask</b><br/><i>cancel()</i>"]
+    end
+
+    %% ─────────────────────────────────────────────
+    %% FOUNDATION TYPES
+    %% ─────────────────────────────────────────────
+
+    subgraph FOUNDATION ["Foundation Types"]
+        Error["<b>CarPlayImageError</b><br/>.cacheError(reason:)<br/>.networkError(reason:)"]
+        Expiration["<b>StorageExpiration</b><br/>never / seconds / days<br/>date / expired"]
+        CacheTypeEnum["<b>CacheType</b><br/>.none / .memory / .disk"]
+        SHA["<b>String+SHA256</b><br/>cpImage_sha256"]
+        Result["<b>RetrieveImageResult</b><br/>image + cacheType + url"]
+        DLResult["<b>ImageDownloadResult</b><br/>image + url + data"]
+    end
+
+    %% ─────────────────────────────────────────────
+    %% DEPENDENCY ARROWS
+    %% ─────────────────────────────────────────────
+
+    CPListItem -->|"delegates to"| Manager
+    Prefetcher -->|"delegates to"| Manager
+
+    Manager -->|"cache lookup"| ImageCache
+    Manager -->|"network fetch"| Downloader
+    Manager -->|"returns"| Result
+
+    ImageCache -->|"fast path"| MemoryCache
+    ImageCache -->|"persistent path"| DiskCache
+
+    Downloader -->|"owns"| SessionDelegate
+    Downloader -->|"creates per-URL"| ActiveDownload
+    Downloader -->|"returns"| DownloadTask
+    ActiveDownload -->|"fires"| DLResult
+    SessionDelegate -->|"feeds data to"| Downloader
+
+    DiskCache -->|"hashes keys"| SHA
+    DiskCache -->|"uses"| Expiration
+    MemoryCache -->|"uses"| Expiration
+    ImageCache -->|"reports"| CacheTypeEnum
+
+    Manager -->|"throws"| Error
+    Downloader -->|"throws"| Error
+    ImageCache -->|"throws"| Error
+
+    DownloadTask -->|"cancels token on"| ActiveDownload
+
+    %% ─────────────────────────────────────────────
+    %% STYLING
+    %% ─────────────────────────────────────────────
+
+    classDef api fill:#0d47a1,stroke:#1565c0,color:#fff,stroke-width:2px
+    classDef orchestrator fill:#1b5e20,stroke:#2e7d32,color:#fff,stroke-width:2px
+    classDef cache fill:#e65100,stroke:#ef6c00,color:#fff,stroke-width:2px
+    classDef network fill:#4a148c,stroke:#6a1b9a,color:#fff,stroke-width:2px
+    classDef foundation fill:#37474f,stroke:#546e7a,color:#fff,stroke-width:1px
+
+    class CPListItem,Prefetcher api
+    class Manager orchestrator
+    class ImageCache,MemoryCache,DiskCache cache
+    class Downloader,SessionDelegate,ActiveDownload,DownloadTask network
+    class Error,Expiration,CacheTypeEnum,SHA,Result,DLResult foundation
